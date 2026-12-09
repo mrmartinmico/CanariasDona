@@ -1,14 +1,13 @@
+from datetime import datetime
 from pydantic import BaseModel
 
-# Esquema base con los datos comunes
+# --- ESQUEMAS PARA ISLAS ---
 class IslaBase(BaseModel):
     nombre: str
 
-# Esquema para crear una isla (hereda de IslaBase)
 class IslaCreate(IslaBase):
     pass
 
-# Esquema para devolver la isla desde la base de datos (incluye el ID)
 class Isla(IslaBase):
     id: int
 
@@ -30,10 +29,11 @@ class Categoria(CategoriaBase):
     class Config:
         from_attributes = True
 
+
 # --- ESQUEMAS PARA MUNICIPIOS ---
 class MunicipioBase(BaseModel):
     nombre: str
-    isla_id: int  # Aquí pedimos el ID de la isla a la que pertenece
+    isla_id: int
 
 class MunicipioCreate(MunicipioBase):
     pass
@@ -49,11 +49,12 @@ class Municipio(MunicipioBase):
 class ArticuloBase(BaseModel):
     titulo: str
     descripcion: str
+    donante_nombre: str
     categoria_id: int
     municipio_id: int
 
 class ArticuloCreate(ArticuloBase):
-    pass
+    donante_contacto: str  # Se pide al crear, pero NO se devuelve en el listado público
 
 class Articulo(ArticuloBase):
     id: int
@@ -61,3 +62,31 @@ class Articulo(ArticuloBase):
 
     class Config:
         from_attributes = True
+
+
+# --- ESQUEMAS PARA SOLICITUDES Y PRIVACIDAD (HU-04 y HU-05) ---
+class SolicitudCreate(BaseModel):
+    articulo_id: int
+    beneficiario_nombre: str
+    beneficiario_contacto: str
+    mensaje: str
+
+# Respuesta inicial (HU-04): oculta datos de contacto de ambas partes
+class SolicitudPublica(BaseModel):
+    id: int
+    articulo_id: int
+    beneficiario_nombre: str
+    mensaje: str
+    estado: str
+    fecha_creacion: datetime
+
+    class Config:
+        from_attributes = True
+
+# Respuesta tras aceptación (HU-05): revela mutuamente los contactos
+class SolicitudConContacto(SolicitudPublica):
+    beneficiario_contacto: str
+    donante_nombre: str
+    donante_contacto: str
+    aviso_privacidad: str
+    

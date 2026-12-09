@@ -11,7 +11,6 @@ app = FastAPI(
     description="Backend para la plataforma comunitaria de donación en Canarias"
 )
 
-# Dependencia para conectarse a la Base de Datos en cada petición
 def get_db():
     db = SessionLocal()
     try:
@@ -133,6 +132,8 @@ def create_articulo(articulo: schemas.ArticuloCreate, db: Session = Depends(get_
     db_articulo = models.Articulo(
         titulo=articulo.titulo,
         descripcion=articulo.descripcion,
+        donante_nombre=articulo.donante_nombre,
+        donante_contacto=articulo.donante_contacto,
         categoria_id=articulo.categoria_id,
         municipio_id=articulo.municipio_id,
         estado="Disponible"
@@ -156,6 +157,8 @@ def update_articulo(articulo_id: int, articulo_actualizado: schemas.ArticuloCrea
         raise HTTPException(status_code=404, detail="Artículo no encontrado")
     db_articulo.titulo = articulo_actualizado.titulo
     db_articulo.descripcion = articulo_actualizado.descripcion
+    db_articulo.donante_nombre = articulo_actualizado.donante_nombre
+    db_articulo.donante_contacto = articulo_actualizado.donante_contacto
     db_articulo.categoria_id = articulo_actualizado.categoria_id
     db_articulo.municipio_id = articulo_actualizado.municipio_id
     db.commit()
@@ -170,3 +173,109 @@ def delete_articulo(articulo_id: int, db: Session = Depends(get_db)):
     db.delete(db_articulo)
     db.commit()
     return {"mensaje": f"Artículo {articulo_id} eliminado correctamente"}
+
+# --- CIRCUITO OPERATIVO DE SOLICITUDES Y PRIVACIDAD (HU-04 y HU-05) ---
+
+@app.post("/solicitudes/", response_model=schemas.SolicitudPublica, status_code=201, tags=["Solicitudes (Sprint 2)"], summary="Enviar solicitud de donación (HU-04)")
+def create_solicitud(solicitud: schemas.SolicitudCreate, db: Session = Depends(get_db)):
+    db_articulo = db.query(models.Articulo).filter(models.Articulo.id == solicitud.articulo_id).first()
+    if not db_articulo:
+        raise HTTPException(status_code=404, detail="El artículo solicitado no existe")
+    if db_articulo.estado != "Disponible":
+        raise HTTPException(status_code=400, detail=f"El artículo no está disponible (estado actual: {db_articulo.estado})")
+    
+    db_solicitud = models.Solicitud(
+        articulo_id=solicitud.articulo_id,
+        beneficiario_nombre=solicitud.beneficiario_nombre,
+        beneficiario_contacto=solicitud.beneficiario_contacto,
+        mensaje=solicitud.mensaje,
+        estado="Pendiente"
+    )
+    db.add(db_solicitud)
+    db.commit()
+    db.refresh(db_solicitud)
+    return db_solicitud
+
+@app.get("/solicitudes/", response_model=list[schemas.SolicitudPublica], tags=["Solicitudes (Sprint 2)"], summary="Listar solicitudes sin exponer contactos (HU-04)")
+def read_solicitudes(db: Session = Depends(get_db)):
+    return db.query(models.Solicitud).all()
+
+@app.put("/solicitudes/{solicitud_id}/aceptar", response_model=schemas.SolicitudConContacto, tags=["Solicitudes (Sprint 2)"], summary="Aceptar solicitud, reservar artículo y revelar contactos (HU-05)")
+def aceptar_solicitud(solicitud_id: int, db: Session = Depends(get_db)):
+    db_solicitud = db.query(models.Solicitud).filter(models.Solicitud.id == solicitud_id).first()
+    if not db_solicitud:
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+    if db_solicitud.estado != "Pendiente":
+        raise HTTPException(status_code=400, detail=f"La solicitud ya fue procesada (estado: {db_solicitud.estado})")
+    
+    db_articulo = db_solicitud.articulo
+    if db_articulo.estado != "Disponible":
+        raise HTTPException(status_code=400, detail="El artículo ya se encuentra reservado o entregado")
+
+    # Transición de estados: Solicitud -> Aceptada | Artículo -> Reservado
+    db_solicitud.estado = "Aceptada"
+    db_articulo.estado = "Reservado"
+    
+    # Rechazar automáticamente otras solicitudes pendientes para el mismo artículo
+    otras_solicitudes = db.query(models.Solicitud).filter(
+        models.Solicitud.articulo_id == db_articulo.id,
+        models.Solicitud.id != solicitud_id,
+        models.Solicitud.estado == "Pendiente"
+    ).all()
+    for otra in otras_solicitudes:
+        otra.estado = "Rechazada"
+
+    db.commit()
+    db.refresh(db_solicitud)
+
+    return schemas.SolicitudConContacto(
+        id=db_solicitud.id,
+        articulo_id=db_solicitud.articulo_id,
+        beneficiario_nombre=db_solicitud.beneficiario_nombre,
+        beneficiario_contacto=db_solicitud.beneficiario_contacto,
+        mensaje=db_solicitud.mensaje,
+        estado=db_solicitud.estado,
+        fecha_creacion=db_solicitud.fecha_creacion,
+        donante_nombre=db_articulo.donante_nombre,
+        donante_contacto=db_articulo.donante_contacto,
+        aviso_privacidad="Contacto mutuo desbloqueado tras aceptación del donante."
+    )
+
+@app.get("/solicitudes/{solicitud_id}/contacto", response_model=schemas.SolicitudConContacto, tags=["Solicitudes (Sprint 2)"], summary="Consultar datos de contacto revelados (HU-05)")
+def ver_contacto_solicitud(solicitud_id: int, db: Session = Depends(get_db)):
+    db_solicitud = db.query(models.Solicitud).filter(models.Solicitud.id == solicitud_id).first()
+    if not db_solicitud:
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+    if db_solicitud.estado not in ["Aceptada", "Entregada"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Acceso denegado: los datos de contacto permanecen ocultos hasta que el donante acepte la solicitud."
+        )
+    
+    db_articulo = db_solicitud.articulo
+    return schemas.SolicitudConContacto(
+        id=db_solicitud.id,
+        articulo_id=db_solicitud.articulo_id,
+        beneficiario_nombre=db_solicitud.beneficiario_nombre,
+        beneficiario_contacto=db_solicitud.beneficiario_contacto,
+        mensaje=db_solicitud.mensaje,
+        estado=db_solicitud.estado,
+        fecha_creacion=db_solicitud.fecha_creacion,
+        donante_nombre=db_articulo.donante_nombre,
+        donante_contacto=db_articulo.donante_contacto,
+        aviso_privacidad="Contacto autorizado para ambas partes."
+    )
+
+@app.put("/solicitudes/{solicitud_id}/confirmar-entrega", response_model=schemas.SolicitudPublica, tags=["Solicitudes (Sprint 2)"], summary="Confirmar entrega del artículo donado (HU-05)")
+def confirmar_entrega(solicitud_id: int, db: Session = Depends(get_db)):
+    db_solicitud = db.query(models.Solicitud).filter(models.Solicitud.id == solicitud_id).first()
+    if not db_solicitud:
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+    if db_solicitud.estado != "Aceptada":
+        raise HTTPException(status_code=400, detail="Solo se puede confirmar la entrega de una solicitud aceptada")
+
+    db_solicitud.estado = "Entregada"
+    db_solicitud.articulo.estado = "Entregado"
+    db.commit()
+    db.refresh(db_solicitud)
+    return db_solicitud
