@@ -281,3 +281,17 @@ def confirmar_entrega(solicitud_id: int, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(db_solicitud)
     return db_solicitud
+
+@app.delete("/solicitudes/{solicitud_id}", tags=["Solicitudes (Sprint 2)"], summary="Eliminar una solicitud")
+def delete_solicitud(solicitud_id: int, db: Session = Depends(get_db)):
+    solicitud = db.query(models.Solicitud).filter(models.Solicitud.id == solicitud_id).first()
+    if not solicitud:
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+
+    articulo = db.query(models.Articulo).filter(models.Articulo.id == solicitud.articulo_id).first()
+    if articulo and solicitud.estado == "Aceptada" and articulo.estado == "Reservado":
+        articulo.estado = "Disponible"
+
+    db.delete(solicitud)
+    db.commit()
+    return {"message": f"Solicitud {solicitud_id} eliminada correctamente"}
