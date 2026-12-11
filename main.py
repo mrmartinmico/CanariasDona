@@ -127,6 +127,13 @@ def delete_categoria(categoria_id: int, db: Session = Depends(get_db)):
 
 # --- CRUD DE ARTÍCULOS (HU-03) ---
 
+@app.get("/articulos/", response_model=list[schemas.Articulo], tags=["Artículos"], summary="Listar artículos")
+def read_articulos(solo_disponibles: bool = False, db: Session = Depends(get_db)):
+    query = db.query(models.Articulo)
+    if solo_disponibles:
+        query = query.filter(models.Articulo.estado == "Disponible")
+    return query.all()
+
 @app.post("/articulos/", response_model=schemas.Articulo, tags=["Artículos"], summary="Publicar un artículo donado")
 def create_articulo(articulo: schemas.ArticuloCreate, db: Session = Depends(get_db)):
     db_articulo = models.Articulo(
@@ -143,12 +150,7 @@ def create_articulo(articulo: schemas.ArticuloCreate, db: Session = Depends(get_
     db.refresh(db_articulo)
     return db_articulo
 
-@app.get("/articulos/", response_model=list[schemas.Articulo], tags=["Artículos"], summary="Listar artículos")
-def read_articulos(solo_disponibles: bool = False, db: Session = Depends(get_db)):
-    query = db.query(models.Articulo)
-    if solo_disponibles:
-        query = query.filter(models.Articulo.estado == "Disponible")
-    return query.all()
+
 
 @app.put("/articulos/{articulo_id}", response_model=schemas.Articulo, tags=["Artículos"], summary="Actualizar un artículo")
 def update_articulo(articulo_id: int, articulo_actualizado: schemas.ArticuloCreate, db: Session = Depends(get_db)):
